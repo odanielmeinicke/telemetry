@@ -1,16 +1,60 @@
 /**
- * Corporate audit buffer and batch dispatcher for Velozitty telemetry.
+ * Corporate audit buffer and batch dispatcher.
  * Maintains an in-memory bounded buffer for audit events.
- * Dispatches periodic batches via fetch (edge-portable).
+ * Dispatches periodic batches via fetch.
  * Performs deterministic FIFO eviction when the memory limit is reached.
  * Flushes all pending records upon application shutdown.
  *
- * @see https://github.com/velozitty/telemetry/blob/master/docs/01-architecture.md
+ * @see ../docs/04-buffer-and-audit.md
  */
 
 import { AUDIT_BUFFER_CAPACITY_BYTES, AUDIT_FLUSH_INTERVAL, AUDIT_DISPATCH_TIMEOUT } from './constants.js'
 
+// Static
+
 const textEncoder = new TextEncoder()
+
+/**
+ * Validates an actor accessor object.
+ *
+ * @param {Object} actor - Actor accessor ({ type, name, id })
+ * @param {string} label - Name of the parameter being validated, used in the error message
+ * @throws {TypeError} If the actor is not an object with type, name, and id strings
+ */
+function assertActor(actor, label) {
+  if (
+    !actor || typeof actor !== 'object' ||
+    !actor.type || typeof actor.type !== 'string' ||
+    !actor.name || typeof actor.name !== 'string' ||
+    !actor.id || typeof actor.id !== 'string'
+  ) {
+    throw new TypeError(label + ' must be an object with type, name, and id strings')
+  }
+}
+
+/**
+ * Normalizes a header map into plain string pairs.
+ *
+ * @param {Object|null|undefined} headers - Candidate headers
+ * @returns {Object} Header pairs with string values
+ * @throws {TypeError} If the headers are not a plain object
+ */
+function normalizeHeaders(headers) {
+  if (headers === null || headers === undefined) {
+    return {}
+  } else if (typeof headers !== 'object' || Array.isArray(headers)) {
+    throw new TypeError('headers must be an object when provided')
+  }
+
+  const normalized = {}
+  for (const [key, value] of Object.entries(headers)) {
+    if (value !== undefined && value !== null) {
+      normalized[String(key)] = String(value)
+    }
+  }
+
+  return normalized
+}
 
 // Object
 
@@ -23,20 +67,18 @@ export class AuditBuffer {
    * @param {Object} [options={}] - Configuration options
    * @param {number} [options.capacity=AUDIT_BUFFER_CAPACITY_BYTES] - Maximum buffer capacity in bytes (4MB default)
    * @param {number} [options.flushInterval=AUDIT_FLUSH_INTERVAL] - Periodic flush interval in ms (60s default)
-   * @param {string|null} [options.serviceName=null] - Service name for default actor attribution
-   * @param {string|null} [options.nodeId=null] - Node identifier for default actor attribution
+   * @param {Object|null} [options.defaultActor=null] - Fallback actor ({ type, name, id }) for events that omit one
    * @param {string|null} [options.proxyUrl=null] - Egress forward proxy URL (e.g. http://127.0.0.1:9091)
-   * @param {string} [options.domain='pertoapp.com.br'] - Authoritative platform domain
-   * @param {string|null} [options.endpoint=null] - Target audit endpoint URL (defaults to http://<domain>/audit)
+   * @param {string|null} [options.endpoint=null] - Target audit endpoint URL
+   * @param {Object|null} [options.headers=null] - Extra request headers sent with every dispatch (e.g. Authorization)
    */
   constructor({
     capacity = AUDIT_BUFFER_CAPACITY_BYTES,
     flushInterval = AUDIT_FLUSH_INTERVAL,
-    serviceName = null,
-    nodeId = null,
+    defaultActor = null,
     proxyUrl = null,
-    domain = 'pertoapp.com.br',
-    endpoint = null
+    endpoint = null,
+    headers = null
   } = {}) {
     // Verifications
     if (typeof capacity !== 'number' || capacity <= 0) {
@@ -45,13 +87,16 @@ export class AuditBuffer {
       throw new TypeError('flushInterval must be a positive number')
     }
 
+    if (defaultActor !== null && defaultActor !== undefined) {
+      assertActor(defaultActor, 'defaultActor')
+    }
+
     this.capacity = capacity
     this.flushInterval = flushInterval
-    this.serviceName = serviceName
-    this.nodeId = nodeId
+    this.defaultActor = defaultActor
     this.proxyUrl = proxyUrl
-    this.domain = domain
-    this.endpoint = endpoint || ('http://' + domain + '/audit')
+    this.endpoint = endpoint
+    this.headers = normalizeHeaders(headers)
     this.queue = []
     this.usedBytes = 0
     this.droppedCount = 0
@@ -62,35 +107,37 @@ export class AuditBuffer {
   // Public Methods
 
   /**
-   * Initializes the audit buffer with cluster member context and forward proxy configuration.
+   * Initializes the audit buffer with its dispatch target and an optional default actor.
    *
    * @param {Object} options - Initialization parameters
-   * @param {string} options.serviceName - Service name for default actor attribution
-   * @param {string} options.nodeId - Node identifier for default actor attribution
-   * @param {string} options.proxyUrl - Egress forward proxy URL
-   * @param {string} [options.domain='pertoapp.com.br'] - Authoritative platform domain
-   * @param {string} [options.endpoint] - Target audit endpoint URL
+   * @param {string} options.endpoint - Target audit endpoint URL
+   * @param {Object|null} [options.defaultActor=null] - Fallback actor ({ type, name, id }) for events that omit one
+   * @param {string|null} [options.proxyUrl=null] - Egress forward proxy URL
+   * @param {Object|null} [options.headers] - Extra request headers sent with every dispatch
    * @param {boolean} [options.autoStartTimer=true] - Whether to start the 60s periodic timer automatically
    */
-  init({ serviceName, nodeId, proxyUrl, domain = 'pertoapp.com.br', endpoint = null, autoStartTimer = true }) {
+  init({ endpoint, defaultActor = null, proxyUrl = null, headers, autoStartTimer = true }) {
     // Verifications
-    if (!serviceName || typeof serviceName !== 'string') {
-      throw new TypeError('serviceName must be a non-empty string')
-    } else if (!nodeId || typeof nodeId !== 'string') {
-      throw new TypeError('nodeId must be a non-empty string')
+    if (!endpoint || typeof endpoint !== 'string' || endpoint.trim() === '') {
+      throw new TypeError('endpoint must be a non-empty string')
     } else if (proxyUrl !== null && proxyUrl !== undefined && (typeof proxyUrl !== 'string' || proxyUrl.trim() === '')) {
       throw new TypeError('proxyUrl must be a non-empty string when provided')
-    } else if (endpoint !== null && endpoint !== undefined && (typeof endpoint !== 'string' || endpoint.trim() === '')) {
-      throw new TypeError('endpoint must be a non-empty string when provided')
     }
 
-    this.serviceName = serviceName
-    this.nodeId = nodeId
+    if (defaultActor !== null && defaultActor !== undefined) {
+      assertActor(defaultActor, 'defaultActor')
+    }
+
+    if (defaultActor !== undefined) {
+      this.defaultActor = defaultActor
+    }
     if (proxyUrl !== undefined) {
       this.proxyUrl = proxyUrl
     }
-    this.domain = domain
-    this.endpoint = endpoint || ('http://' + domain + '/audit')
+    if (headers !== undefined) {
+      this.headers = normalizeHeaders(headers)
+    }
+    this.endpoint = endpoint
 
     if (autoStartTimer && !this.timer) {
       this.startTimer()
@@ -127,7 +174,7 @@ export class AuditBuffer {
 
   /**
    * Records a corporate audit event into the buffer.
-   * If actor is not provided, attributes to the authenticated cluster node.
+   * If actor is not provided, attributes the event to the configured default actor.
    * Evicts oldest entries if the buffer exceeds capacity.
    *
    * @param {Object} event - Audit event record
@@ -157,23 +204,11 @@ export class AuditBuffer {
 
     let actor = event.actor
     if (actor !== undefined && actor !== null) {
-      if (
-        typeof actor !== 'object' ||
-        !actor.type || typeof actor.type !== 'string' ||
-        !actor.name || typeof actor.name !== 'string' ||
-        !actor.id || typeof actor.id !== 'string'
-      ) {
-        throw new TypeError('event.actor must be an object with type, name, and id strings')
-      }
+      assertActor(actor, 'event.actor')
+    } else if (this.defaultActor) {
+      actor = this.defaultActor
     } else {
-      if (!this.serviceName || !this.nodeId) {
-        throw new TypeError('event.actor is required when audit buffer is not initialized with serviceName and nodeId')
-      }
-      actor = {
-        type: 'node',
-        name: this.serviceName,
-        id: this.nodeId
-      }
+      throw new TypeError('event.actor is required when the audit buffer has no default actor configured')
     }
 
     const timestamp = typeof event.timestamp === 'number' && event.timestamp > 0
@@ -256,6 +291,8 @@ export class AuditBuffer {
 
   /**
    * Internal fetch client that sends the audit batch to the target endpoint.
+   * The request sets no Content-Length, because runtimes that own the fetch implementation
+   * (Cloudflare Workers, for example) forbid that header and compute it themselves.
    *
    * @param {Uint8Array} payloadBuffer - JSON encoded UTF-8 byte payload
    * @param {number} timeout - Request timeout in milliseconds
@@ -270,7 +307,7 @@ export class AuditBuffer {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
-          'Content-Length': String(payloadBuffer.length)
+          ...this.headers
         },
         body: payloadBuffer,
         signal: controller.signal

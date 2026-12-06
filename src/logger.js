@@ -1,9 +1,10 @@
 /**
  * Structured JSON logger with OpenTelemetry correlation.
  * Produces JSON log entries with timestamp, level, service, message, log context, and call stack.
+ * Levels follow the documented envelope: TRACE, DEBUG, INFO, WARN, ERROR, FATAL.
  * Integrates with LogCtx and Stack for automatic context injection.
  *
- * @see https://github.com/velozitty/telemetry/blob/master/docs/01-architecture.md
+ * @see ../docs/01-architecture-and-trinity.md
  */
 
 import { trace } from '@opentelemetry/api'
@@ -40,7 +41,10 @@ export class Logger {
    */
   trace(message, attributes) {
     const builder = new Logger.Builder(this, 'TRACE')
-    if (attributes && typeof attributes === 'object') {
+    if (attributes !== undefined && attributes !== null) {
+      if (typeof attributes !== 'object' || Array.isArray(attributes)) {
+        throw new TypeError('attributes must be a plain object if provided')
+      }
       builder.attributes(attributes)
     }
     if (typeof message === 'string') {
@@ -58,7 +62,10 @@ export class Logger {
    */
   debug(message, attributes) {
     const builder = new Logger.Builder(this, 'DEBUG')
-    if (attributes && typeof attributes === 'object') {
+    if (attributes !== undefined && attributes !== null) {
+      if (typeof attributes !== 'object' || Array.isArray(attributes)) {
+        throw new TypeError('attributes must be a plain object if provided')
+      }
       builder.attributes(attributes)
     }
     if (typeof message === 'string') {
@@ -76,7 +83,10 @@ export class Logger {
    */
   info(message, attributes) {
     const builder = new Logger.Builder(this, 'INFO')
-    if (attributes && typeof attributes === 'object') {
+    if (attributes !== undefined && attributes !== null) {
+      if (typeof attributes !== 'object' || Array.isArray(attributes)) {
+        throw new TypeError('attributes must be a plain object if provided')
+      }
       builder.attributes(attributes)
     }
     if (typeof message === 'string') {
@@ -94,7 +104,10 @@ export class Logger {
    */
   warn(message, attributes) {
     const builder = new Logger.Builder(this, 'WARN')
-    if (attributes && typeof attributes === 'object') {
+    if (attributes !== undefined && attributes !== null) {
+      if (typeof attributes !== 'object' || Array.isArray(attributes)) {
+        throw new TypeError('attributes must be a plain object if provided')
+      }
       builder.attributes(attributes)
     }
     if (typeof message === 'string') {
@@ -112,7 +125,10 @@ export class Logger {
    */
   severe(message, attributes) {
     const builder = new Logger.Builder(this, 'ERROR')
-    if (attributes && typeof attributes === 'object') {
+    if (attributes !== undefined && attributes !== null) {
+      if (typeof attributes !== 'object' || Array.isArray(attributes)) {
+        throw new TypeError('attributes must be a plain object if provided')
+      }
       builder.attributes(attributes)
     }
     if (typeof message === 'string') {
@@ -130,6 +146,28 @@ export class Logger {
    */
   error(message, attributes) {
     return this.severe(message, attributes)
+  }
+
+  /**
+   * Returns a builder for fatal-level logging, or logs immediately if message provided.
+   * Fatal marks a failure that leaves the process or the request unable to continue.
+   *
+   * @param {string} [message] - Optional log message to emit immediately
+   * @param {Object} [attributes] - Optional contextual attributes
+   * @returns {Logger.Builder} Builder for fatal log entry
+   */
+  fatal(message, attributes) {
+    const builder = new Logger.Builder(this, 'FATAL')
+    if (attributes !== undefined && attributes !== null) {
+      if (typeof attributes !== 'object' || Array.isArray(attributes)) {
+        throw new TypeError('attributes must be a plain object if provided')
+      }
+      builder.attributes(attributes)
+    }
+    if (typeof message === 'string') {
+      builder.log(message)
+    }
+    return builder
   }
 
   /**
@@ -151,19 +189,20 @@ export class Logger {
       stack: Stack.current()
     }
 
-    if (attributes && typeof attributes === 'object' && Object.keys(attributes).length > 0) {
-      entry.attributes = { ...attributes }
+    if (attributes !== undefined && attributes !== null) {
+      if (typeof attributes !== 'object' || Array.isArray(attributes)) {
+        throw new TypeError('attributes must be a plain object if provided')
+      }
+      if (Object.keys(attributes).length > 0) {
+        entry.attributes = { ...attributes }
+      }
     }
 
-    try {
-      const activeSpan = (trace && typeof trace.getActiveSpan === 'function') ? trace.getActiveSpan() : null
-      const spanCtx = (activeSpan && typeof activeSpan.spanContext === 'function') ? activeSpan.spanContext() : null
-      if (spanCtx && spanCtx.traceId) {
-        entry.trace_id = spanCtx.traceId
-        entry.span_id = spanCtx.spanId
-      }
-    } catch {
-      // Ignore tracing lookup errors
+    const activeSpan = trace.getActiveSpan()
+    const spanCtx = (activeSpan && typeof activeSpan.spanContext === 'function') ? activeSpan.spanContext() : null
+    if (spanCtx && spanCtx.traceId) {
+      entry.trace_id = spanCtx.traceId
+      entry.span_id = spanCtx.spanId
     }
 
     if (cause instanceof Error) {
@@ -185,7 +224,7 @@ export class Logger {
 /**
  * Universal fluent builder for log entries.
  * Supports all log levels with optional cause attachment.
- * Usage: logger.info().cause(error).log('Operation completed')
+ * Usage: logger.info().cause(error).log('operation completed for actor 42 in 18 ms')
  * Accessed as Logger.Builder (Java-style nested class).
  */
 Logger.Builder = class Builder {
@@ -195,7 +234,7 @@ Logger.Builder = class Builder {
    * Creates a log builder for the given logger and level.
    *
    * @param {Logger} logger - The logger instance
-   * @param {string} level - Log level (TRACE, DEBUG, INFO, WARN, ERROR)
+   * @param {string} level - Log level (TRACE, DEBUG, INFO, WARN, ERROR, FATAL)
    */
   constructor(logger, level) {
     // Verifications
@@ -221,8 +260,11 @@ Logger.Builder = class Builder {
    * @returns {Logger.Builder} This builder for chaining
    */
   attribute(key, value) {
-    if (key !== undefined && key !== null && value !== undefined) {
-      this.customAttributes[String(key)] = value
+    if (typeof key !== 'string' || key === '') {
+      throw new TypeError('key must be a non-empty string')
+    }
+    if (value !== undefined) {
+      this.customAttributes[key] = value
     }
     return this
   }
@@ -234,7 +276,10 @@ Logger.Builder = class Builder {
    * @returns {Logger.Builder} This builder for chaining
    */
   attributes(attributes) {
-    if (attributes && typeof attributes === 'object') {
+    if (attributes !== undefined && attributes !== null) {
+      if (typeof attributes !== 'object' || Array.isArray(attributes)) {
+        throw new TypeError('attributes must be a plain object if provided')
+      }
       for (const [k, v] of Object.entries(attributes)) {
         if (v !== undefined) {
           this.customAttributes[k] = v
@@ -254,6 +299,8 @@ Logger.Builder = class Builder {
   cause(error) {
     if (error instanceof Error) {
       this.causeError = error
+    } else if (error !== undefined && error !== null) {
+      throw new TypeError('error must be an Error instance')
     }
     return this
   }

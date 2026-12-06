@@ -1,9 +1,9 @@
 /**
- * Telemetry constants for Velozitty.
+ * Telemetry constants.
  * Centralizes all configuration values to avoid magic numbers and enable easy tuning.
  * All durations are in milliseconds to match JavaScript conventions.
  *
- * @see https://github.com/velozitty/telemetry/blob/master/docs/01-architecture.md
+ * @see ../docs/01-architecture-and-trinity.md
  */
 
 // Constants for telemetry system
@@ -11,7 +11,7 @@
 export const TELEMETRY_FLUSH_INTERVAL = 10000
 export const OTLP_EXPORT_TIMEOUT = 5000
 export const HISTOGRAM_BOUNDARIES = [10, 50, 100, 500, 1000, 5000]
-export const METRIC_NAME_PREFIX = 'velozitty'
+export const INSTRUMENTATION_SCOPE_NAME = 'telemetry'
 export const AUDIT_BUFFER_CAPACITY_BYTES = 4 * 1024 * 1024
 export const AUDIT_FLUSH_INTERVAL = 60000
 export const AUDIT_DISPATCH_TIMEOUT = 5000

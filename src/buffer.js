@@ -1,10 +1,10 @@
 /**
- * Pre-allocated circular binary log buffer for Velozitty telemetry.
+ * Pre-allocated circular binary log buffer.
  * Allocates a fixed-size memory region at construction time.
  * Stores variable-length UTF-8 encoded JSON log entries with uint32 length prefixes.
  * Performs deterministic FIFO eviction of the oldest entries when capacity is exceeded.
  *
- * @see https://github.com/velozitty/telemetry/blob/master/docs/01-architecture.md
+ * @see ../docs/01-architecture-and-trinity.md
  */
 
 import { CIRCULAR_BUFFER_DEFAULT_CAPACITY_BYTES } from './constants.js'

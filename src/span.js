@@ -1,14 +1,14 @@
 /**
  * Distributed tracing span management.
- * Wraps OpenTelemetry spans with Velozitty conventions for naming, types, and logging.
+ * Wraps OpenTelemetry spans with the library conventions for naming, types, and logging.
  * Integrates with LogCtx and Stack for the instrumentation trinity pattern.
  * Spans are created through static start() and must be ended explicitly.
  *
- * @see https://github.com/velozitty/telemetry/blob/master/docs/01-architecture.md
+ * @see ../docs/01-architecture-and-trinity.md
  */
 
 import { LogCtx } from './logctx.js'
-import { SpanType, METRIC_NAME_PREFIX } from './constants.js'
+import { SpanType, INSTRUMENTATION_SCOPE_NAME } from './constants.js'
 
 // Static
 
@@ -121,11 +121,14 @@ export class Span {
    * @param {Error} error - The error to record
    */
   static recordException(error) {
-    if (error instanceof Error) {
-      if (tracerProvider && typeof tracerProvider.getTracer === 'function') {
+    if (!(error instanceof Error)) {
+      throw new TypeError('error must be an Error instance')
+    }
+
+    if (tracerProvider && typeof tracerProvider.getTracer === 'function') {
         const current = LogCtx.current()
         const context = (current && current.pairs) ? current.pairs : {}
-        const span = tracerProvider.getTracer(METRIC_NAME_PREFIX).startSpan('error', {
+        const span = tracerProvider.getTracer(INSTRUMENTATION_SCOPE_NAME).startSpan('error', {
           attributes: { 'error.message': error.message, 'error.stack': error.stack, ...context }
         })
 
@@ -135,12 +138,10 @@ export class Span {
 
       const log = getGlobalLogger()
       if (log && typeof log.severe === 'function') {
-        log.severe().cause(error).log('Span error recorded: ' + error.message)
+        log.severe().cause(error).log('span recorded an exception while running: ' + error.message)
       }
     }
   }
-
-}
 
 /**
  * Internal span wrapper holding the OpenTelemetry span.
@@ -153,6 +154,7 @@ Span.Inner = class Inner {
     this.otelSpan = otelSpan
     this.name = name
     this.type = type
+    this.startedAt = Date.now()
     this.ended = false
   }
 
@@ -161,14 +163,14 @@ Span.Inner = class Inner {
     if (!tracerProvider || typeof tracerProvider.getTracer !== 'function') {
       return new Span.Inner(null, name, type)
     }
-    const tracer = tracerProvider.getTracer(METRIC_NAME_PREFIX)
+    const tracer = tracerProvider.getTracer(INSTRUMENTATION_SCOPE_NAME)
     const otelSpan = tracer.startSpan(name, { attributes: { 'span.type': type } })
     const inner = new Span.Inner(otelSpan, name, type)
     otelSpan.addEvent('span.start', { 'span.type': type })
 
     const log = getGlobalLogger()
     if (log && typeof log.trace === 'function') {
-      log.trace('Span started: ' + name + ' type=' + type)
+      log.trace('span started: ' + name + ' type=' + type)
     }
 
     return inner
@@ -190,7 +192,7 @@ Span.Inner = class Inner {
     const log = getGlobalLogger()
 
     if (log && typeof log.trace === 'function') {
-      log.trace('Span ended: ' + this.name)
+      log.trace('span ended: ' + this.name + ' after ' + (Date.now() - this.startedAt) + ' ms')
     }
   }
 
@@ -210,9 +212,16 @@ Span.Inner = class Inner {
    * @param {Object} attributes - Key-value attributes to record
    */
   setAttributes(attributes) {
-    if (attributes && typeof attributes === 'object' && this.otelSpan && typeof this.otelSpan.setAttributes === 'function') {
+    if (attributes === undefined || attributes === null) {
+      return this
+    }
+    if (typeof attributes !== 'object' || Array.isArray(attributes)) {
+      throw new TypeError('attributes must be a plain object if provided')
+    }
+    if (this.otelSpan && typeof this.otelSpan.setAttributes === 'function') {
       this.otelSpan.setAttributes(attributes)
     }
+    return this
   }
 
   /**
@@ -221,7 +230,11 @@ Span.Inner = class Inner {
    * @param {Error} error - The error to record
    */
   recordException(error) {
-    if (error instanceof Error && this.otelSpan) {
+    if (!(error instanceof Error)) {
+      throw new TypeError('error must be an Error instance')
+    }
+
+    if (this.otelSpan) {
       if (typeof this.otelSpan.recordException === 'function') {
         this.otelSpan.recordException(error)
       }

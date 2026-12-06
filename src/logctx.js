@@ -1,9 +1,11 @@
 /**
- * Log context management using AsyncLocalStorage with edge fallback.
- * Provides structured contextual logging by attaching key-value pairs to the current async context.
- * Each log entry automatically includes the active context for correlation.
+ * Log context management backed by AsyncLocalStorage.
+ * Attaches key-value pairs to the current asynchronous boundary so every log entry emitted inside
+ * it carries the same correlation attributes. Uses only the run-based API, so it works on every
+ * runtime that provides node:async_hooks (Node.js and Cloudflare Workers alike).
  *
- * @see https://github.com/velozitty/telemetry/blob/master/docs/01-architecture.md
+ * @see ../docs/02-logging-and-context.md
+ * @see ../../../patterns/backend/javascript/async-context.md
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks'
@@ -11,10 +13,9 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 // Static
 
 export const logCtxStore = new AsyncLocalStorage()
-export const logCtxDefault = Object.freeze({})
 
 /**
- * Returns a new builder for constructing log contexts.
+ * Returns a builder for constructing log contexts.
  *
  * @returns {LogCtx.Builder} A new builder instance
  */
@@ -28,17 +29,22 @@ export class LogCtx {
 
   // Object
   /**
-   * Creates a new log context with the given key-value pairs.
+   * Creates a log context holding the given correlation pairs.
    *
-   * @param {Object} pairs - Key-value pairs for the context
+   * @param {Object} [pairs={}] - Key-value pairs for the context
+   * @throws {TypeError} If pairs is not a plain object
    */
-  constructor(pairs) {
-    this.pairs = pairs || {}
+  constructor(pairs = {}) {
+    // Verifications
+    if (typeof pairs !== 'object' || pairs === null || Array.isArray(pairs)) {
+      throw new TypeError('pairs must be a plain object')
+    }
+    this.pairs = { ...pairs }
   }
 
   // Static
   /**
-   * Returns a new builder for constructing log contexts incrementally.
+   * Returns a builder for constructing log contexts incrementally.
    *
    * @returns {LogCtx.Builder} A new builder instance
    */
@@ -47,53 +53,38 @@ export class LogCtx {
   }
 
   /**
-   * Creates, installs, and returns a scoped log context initialized with a key-value pair.
-   *
-   * @param {string} [key] - Initial key
-   * @param {*} [value] - Initial value
-   * @returns {LogCtx.Scope} Installed log context scope supporting .put(k, v) chaining
-   */
-  static create(key, value) {
-    const b = new LogCtx.Builder()
-    if (key !== undefined) {
-      b.put(key, value)
-    }
-    return b.install()
-  }
-
-  /**
-   * Returns the current log context from the async local storage.
-   * If no context is set, returns the default frozen empty object.
+   * Returns the log context of the current asynchronous boundary, or an empty context when none
+   * is installed.
    *
    * @returns {LogCtx} The current log context
    */
   static current() {
-    const store = typeof logCtxStore.getStore === 'function' ? logCtxStore.getStore() : null
-    if (store && typeof store === 'object') {
-      return store
+    const context = logCtxStore.getStore()
+    if (context === undefined) {
+      return new LogCtx()
     }
-    return logCtxDefault
+    return context
   }
 
   /**
-   * Runs an asynchronous callback within a scoped log context.
-   * Merges provided pairs with any ambient parent context.
+   * Runs a callback inside a context that merges the ambient pairs with the given ones.
    *
    * @param {Object} pairs - Context key-value pairs
-   * @param {Function} callback - Function or Promise to execute within this context
+   * @param {Function} callback - Function executed within the merged context
    * @returns {*} Return value of the callback
+   * @throws {TypeError} If pairs is not a plain object or callback is not a function
    */
   static runWith(pairs, callback) {
-    const current = LogCtx.current()
-    const previousPairs = (current && current.pairs) ? { ...current.pairs } : {}
-    const merged = { ...previousPairs, ...(pairs || {}) }
-    const ctx = new LogCtx(merged)
-
-    if (typeof logCtxStore.run === 'function') {
-      return logCtxStore.run(ctx, callback)
+    // Verifications
+    if (typeof pairs !== 'object' || pairs === null || Array.isArray(pairs)) {
+      throw new TypeError('pairs must be a plain object')
+    }
+    if (typeof callback !== 'function') {
+      throw new TypeError('callback must be a function')
     }
 
-    return callback()
+    const context = new LogCtx({ ...LogCtx.current().pairs, ...pairs })
+    return logCtxStore.run(context, callback)
   }
 
   // Public Methods
@@ -110,7 +101,6 @@ export class LogCtx {
 
 /**
  * Builder for constructing log contexts incrementally.
- * Usage: LogCtx.builder().put('key', value).install()
  * Accessed as LogCtx.Builder (Java-style nested class).
  */
 LogCtx.Builder = class Builder {
@@ -123,109 +113,50 @@ LogCtx.Builder = class Builder {
   // Public Methods
   /**
    * Adds a key-value pair to the context being built.
-   * Keys are coerced to strings.
    *
-   * @param {string|number|symbol} key - The context key
+   * @param {string} key - The context key
    * @param {*} value - The context value
    * @returns {LogCtx.Builder} This builder for chaining
+   * @throws {TypeError} If key is not a non-empty string
    */
   put(key, value) {
-    this.pairs[String(key)] = value
+    // Verifications
+    if (typeof key !== 'string' || key === '') {
+      throw new TypeError('key must be a non-empty string')
+    }
+    this.pairs[key] = value
     return this
   }
 
   /**
-   * Adds all key-value pairs from an object to the context being built.
+   * Adds every key-value pair of the given object to the context being built.
    *
-   * @param {Object} [obj] - Object containing key-value pairs
+   * @param {Object} pairs - Key-value pairs to merge
    * @returns {LogCtx.Builder} This builder for chaining
+   * @throws {TypeError} If pairs is not a plain object
    */
-  putAll(obj) {
-    if (obj && typeof obj === 'object') {
-      for (const [k, v] of Object.entries(obj)) {
-        this.pairs[String(k)] = v
-      }
+  putAll(pairs) {
+    // Verifications
+    if (typeof pairs !== 'object' || pairs === null || Array.isArray(pairs)) {
+      throw new TypeError('pairs must be a plain object')
     }
+
+    Object.assign(this.pairs, pairs)
     return this
   }
 
   /**
-   * Installs the built context into the async local storage.
-   * Merges with any existing context, with new values taking precedence.
-   *
-   * @returns {LogCtx.Scope} A scope that can be uninstalled to restore previous context
-   */
-  install() {
-    const current = LogCtx.current()
-    const previousPairs = (current && current.pairs) ? { ...current.pairs } : {}
-    const merged = { ...previousPairs, ...this.pairs }
-    const ctx = new LogCtx(merged)
-
-    if (typeof logCtxStore.enterWith === 'function') {
-      logCtxStore.enterWith(ctx)
-    }
-    return new LogCtx.Scope(previousPairs)
-  }
-
-  /**
-   * Runs an asynchronous callback within the context accumulated by this builder.
+   * Runs a callback inside the context accumulated by this builder.
    *
    * @param {Function} callback - Callback function
    * @returns {*} Result of the callback
+   * @throws {TypeError} If callback is not a function
    */
   run(callback) {
+    if (typeof callback !== 'function') {
+      throw new TypeError('callback must be a function')
+    }
     return LogCtx.runWith(this.pairs, callback)
-  }
-
-}
-
-/**
- * Scope representing an installed log context.
- * Call uninstall() to restore the previous context.
- * Accessed as LogCtx.Scope (Java-style nested class).
- */
-LogCtx.Scope = class Scope {
-
-  // Object
-  constructor(previousPairs) {
-    this.previousPairs = previousPairs
-  }
-
-  // Public Methods
-  /**
-   * Adds or updates a key-value pair in the active log context.
-   *
-   * @param {string|number} k - Key
-   * @param {*} v - Value
-   * @returns {LogCtx.Scope} This scope for chaining
-   */
-  put(k, v) {
-    const current = LogCtx.current()
-    const pairs = (current && current.pairs) ? { ...current.pairs } : {}
-    pairs[String(k)] = v
-    const ctx = new LogCtx(pairs)
-    if (typeof logCtxStore.enterWith === 'function') {
-      logCtxStore.enterWith(ctx)
-    }
-    return this
-  }
-
-  /**
-   * Restores the previous context by re-entering the async local storage with it.
-   */
-  uninstall() {
-    const ctx = new LogCtx(this.previousPairs)
-    if (typeof logCtxStore.enterWith === 'function') {
-      logCtxStore.enterWith(ctx)
-    }
-  }
-
-  dispose() {
-    this.uninstall()
-  }
-
-  [Symbol.dispose || Symbol.for('dispose')]() {
-    this.uninstall()
   }
 
 }

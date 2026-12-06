@@ -1,25 +1,21 @@
 # Chapter 5: Initialization and Runtime
 
-## 5.1 Node Initialization
+## 5.1 Initialization
 
-`init(options)` validates configuration, initializes the audit buffer, creates the global logger, optionally connects to an OTLP collector, starts the OpenTelemetry SDK, and returns a shutdown handle.
+`init(options)` validates the configuration, creates the global logger, and optionally connects to an OTLP collector: it starts the OpenTelemetry SDK, wires the tracer and meter providers, and returns a shutdown handle. `getLogger()` throws when called before `init()`, because a logger with an invented service name would produce logs that cannot be attributed.
 
 | Field | Type | Constraint | Description |
 | :--- | :--- | :--- | :--- |
-| `serviceName` | String | non-empty | Service name. |
+| `serviceName` | String | non-empty | Service name, recorded as the `service.name` resource attribute. |
 | `endpoint` | String | optional | OTLP collector endpoint. |
-| `token` | String | optional | Authorization token. |
-| `nodeId` | String | non-empty | Node identifier. |
-| `module` | String | non-empty | Module name. |
-| `proxyUrl` | String | non-empty | Egress forward proxy URL. |
-| `domain` | String | default pertoapp.com.br | Platform domain. |
-| `auditEndpoint` | String | optional | Audit target URL. |
+| `token` | String | optional | Authorization header sent to the collector. |
+| `resourceAttributes` | Object | optional | Extra resource attributes recorded on every signal. |
 
-## 5.2 Edge Initialization
+Anything the host wants to attribute beyond the service name — an instance identifier, a module, a region — goes into `resourceAttributes` as a standard OpenTelemetry attribute, for example `{ 'service.instance.id': 'a', 'service.module': 'b' }`. The library never invents those keys and has no default for them.
 
-`initEdge(options)` provides lightweight providers for workerd environments without the OpenTelemetry SDK. `flush()` exports buffered spans and metrics over HTTP and is intended for `ctx.waitUntil(flush())`.
+The audit buffer is not started by `init()`. A process that dispatches audit events configures `AuditBuffer` (or the shared `audit` instance) through its own `init({ endpoint, defaultActor })`, so the telemetry bootstrap carries no audit endpoint and no actor attribution.
 
-## 5.3 Runtime Modes
+## 5.2 Runtime Modes
 
 ```mermaid
 flowchart LR
@@ -27,6 +23,6 @@ flowchart LR
   B -->|none| C[Standalone Mode]
   B -->|set| D[Collector Health Check]
   D --> E[SDK Start]
-  F[initEdge] --> G[Lightweight Providers]
-  G --> H[Per-Request Flush]
 ```
+
+Standalone mode logs to stdout only and reports the collector as unreachable. When the collector becomes reachable again, the circular buffer is drained to stdout so no entry captured during the outage is lost.

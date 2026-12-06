@@ -1,6 +1,6 @@
 # Telemetry Documentation
 
-Technical specification suite for the Velozitty telemetry library (`@velozitty/telemetry`).
+Technical specification suite for the `telemetry` library.
 
 ## Chapters
 

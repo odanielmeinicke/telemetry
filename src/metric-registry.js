@@ -2,13 +2,13 @@
  * Metric registry for OpenTelemetry instruments.
  * Provides counter, gauge, and histogram instruments with automatic deduplication.
  * Instruments are declared once as static fields and reused across the application.
- * All metrics are auto-exported to OpenTelemetry (SigNoz) by the Telemetry subsystem.
+ * All metrics are auto-exported to the configured OpenTelemetry metric exporter.
  *
- * @see https://github.com/velozitty/telemetry/blob/master/docs/01-architecture.md
+ * @see ../docs/01-architecture-and-trinity.md
  */
 
 import { metrics } from '@opentelemetry/api'
-import { METRIC_NAME_PREFIX } from './constants.js'
+import { INSTRUMENTATION_SCOPE_NAME } from './constants.js'
 
 // Static
 
@@ -25,7 +25,7 @@ export class MetricRegistry {
    * Counters are monotonic totals (requests handled, errors, etc.).
    * The registry recycles instruments by name - never create per call.
    *
-   * @param {string} name - Metric name in dot-separated snake_case (e.g., 'edge.router.routed')
+   * @param {string} name - Metric name in dot-separated snake_case (e.g., 'router.route.executed')
    * @param {string} description - Human-readable description of what this metric measures
    * @param {string} unit - OpenTelemetry unit (e.g., '{tasks}', '1', 'By')
    * @returns {{inc: function(number): void, add: function(number): void}} Counter interface
@@ -208,9 +208,9 @@ export class MetricRegistry {
    */
   static getMeter() {
     if (MetricRegistry.meterProvider && typeof MetricRegistry.meterProvider.getMeter === 'function') {
-      return MetricRegistry.meterProvider.getMeter(METRIC_NAME_PREFIX)
+      return MetricRegistry.meterProvider.getMeter(INSTRUMENTATION_SCOPE_NAME)
     }
-    return metrics.getMeter(METRIC_NAME_PREFIX)
+    return metrics.getMeter(INSTRUMENTATION_SCOPE_NAME)
   }
 
   /**

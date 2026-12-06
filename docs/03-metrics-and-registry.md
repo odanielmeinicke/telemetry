@@ -19,7 +19,7 @@ Instruments are declared once as module-level constants and recycled by name. Th
 
 ## 3.3 Naming Standard
 
-Metric names follow `velozitty.<module>.<metric_name>`.
+Metric names follow `<module>.<metric_name>`, scoped to the owning module and never repeated with the platform name because the collector separates services by `service.name`.
 
 ```mermaid
 flowchart LR

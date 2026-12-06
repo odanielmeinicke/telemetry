@@ -1,7 +1,7 @@
 {
-  "name": "@velozitty/telemetry",
+  "name": "telemetry",
   "version": "1.0.0",
-  "description": "Distributed tracing, structured JSON logging, AsyncLocalStorage context propagation, metrics, circular log buffer, and audit dispatch for Velozitty services.",
+  "description": "Distributed tracing, structured JSON logging, AsyncLocalStorage context propagation, metrics, circular log buffer, and audit batch dispatch.",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -17,24 +17,19 @@
     "./buffer": "./src/buffer.js",
     "./audit": "./src/audit.js",
     "./init": "./src/init.js",
-    "./init-edge": "./src/init-edge.js",
     "./trinity": "./src/trinity.js"
-  },
-  "engines": {
-    "node": ">=20.0.0"
   },
   "scripts": {
     "test": "bun test"
   },
   "dependencies": {
-    "@opentelemetry/api": "^1.9.1",
-    "@opentelemetry/sdk-node": "^0.221.0",
-    "@opentelemetry/sdk-metrics": "^1.26.0",
+    "@opentelemetry/api": "^1.9.1"
+  },
+  "optionalDependencies": {
     "@opentelemetry/exporter-metrics-otlp-http": "^0.53.0",
-    "@opentelemetry/exporter-collector-grpc": "^0.25.0",
     "@opentelemetry/resources": "^1.26.0",
-    "@opentelemetry/semantic-conventions": "^1.27.0",
-    "@opentelemetry/instrumentation": "^0.56.0"
+    "@opentelemetry/sdk-metrics": "^1.26.0",
+    "@opentelemetry/sdk-node": "^0.221.0"
   },
   "devDependencies": {
     "eslint": "^8.57.0"

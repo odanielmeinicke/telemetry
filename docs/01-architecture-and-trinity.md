@@ -8,7 +8,7 @@ The Instrumentation Trinity combines `Span`, `LogCtx`, and `Stack` into a single
 flowchart TD
   A[Ingress] --> B[Span.start]
   B --> C[LogCtx.builder]
-  C --> D[Stack.push]
+  C --> D[Stack.run]
   D --> E[Business Logic]
   E --> F[span.end]
   F --> G[Log Output]
